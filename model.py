@@ -37,7 +37,9 @@ def get_loss(model, input, target, image_encoder, text_encoder, scores, target_s
             return_tensors="pt").to(input.device)
         
         sample_prompt_embeds = text_encoder(**sample_prompt_tokens).text_embeds.view(input.shape[0], input.shape[1], -1)
-        
+
+        assert input.shape == sample_prompt_embeds.shape
+        input = input + sample_prompt_embeds
         # rng drop out embeddings
         drop_mask = torch.rand((input.shape[0], input.shape[1])) < .3
 
