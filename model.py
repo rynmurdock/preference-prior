@@ -33,7 +33,7 @@ def get_loss(model, input, target, image_encoder, text_encoder, scores, target_s
             flat_sample_prompts,
             padding="max_length", # To get consistent token lens of 77
             truncation=True,
-            max_lenght=model.prior_pipe.tokenizer.model_max_length,
+            max_length=model.prior_pipe.tokenizer.model_max_length,
             return_tensors="pt").to(input.device)
         
         sample_prompt_embeds = text_encoder(**sample_prompt_tokens).text_embeds.view(input.shape[0], input.shape[1], -1)
@@ -50,7 +50,7 @@ def get_loss(model, input, target, image_encoder, text_encoder, scores, target_s
             input_prompts,
             padding="max_length", # To get consistent token lens of 77
             truncation=True,
-            max_lenght=model.prior_pipe.tokenizer.model_max_length,
+            max_length=model.prior_pipe.tokenizer.model_max_length,
             return_tensors="pt").to(input.device)
         target_prompt_embeds = text_encoder(**target_prompt_tokens).text_embeds
 
@@ -149,10 +149,10 @@ class Zoo(torch.nn.Module):
     @torch.no_grad()
     def do_quant_val(self, val_dataloader):
         losses = []
-        for batch in val_dataloader:
+        for batch_idx, batch in enumerate(val_dataloader):
             if batch is None:
                 continue
-
+            
             
             loss, loss_logging_dict = get_loss(
                 model=self,
@@ -188,7 +188,7 @@ def get_model_and_tokenizer(path,  device, dtype, compile=None):
     # Note: don't set the prior to `dtype`` as it may be half precision, 
     #     and we're training with mixed precision
     #     so we need to keep our full-precision weight for trained params
-    kandinsky_pipe = DiffusionPipeline.from_pretrained("kandinsky-community/kandinsky-2-2-decoder").to(device, dtype)
+    kandinsky_pipe = DiffusionPipeline.from_pretrained("kandinsky-community/kandinsky-2-2-decoder").to("cpu", dtype)
     model = Zoo(prior, pipe_prior, kandinsky_pipe, config.k).to(device)
     model.k = config.k
 
@@ -196,6 +196,6 @@ def get_model_and_tokenizer(path,  device, dtype, compile=None):
 
 def get_optimizer_and_lr_sched(params, lr):
     logging.info(f'Training: {params}')
-    optimizer = torch.optim.AdamW(params, lr=lr)
+    optimizer = torch.optim.AdamW(params, lr=lr, foreach=False)
     scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=300)
     return optimizer, scheduler
