@@ -436,7 +436,8 @@ class PriorTransformer(ModelMixin, ConfigMixin):
                 tuple is returned where the first element is the sample tensor.
         """
         batch_size = hidden_states.shape[0]
-        assert encoder_hidden_states == None, 'not using this'
+        # Using it now for prompt conditioning.
+        #assert encoder_hidden_states == None, 'not using this'
 
         if self.do_diffusion:
             if not torch.is_tensor(timesteps):
@@ -517,9 +518,19 @@ class PriorTransformer(ModelMixin, ConfigMixin):
 
         hidden_states = hidden_states + positional_embeddings[:, :hidden_states.shape[1]]
 
+        score_prefixes = []
+        # Must add new score token to account for extra target_prompt
+        if encoder_hidden_states is not None:
+            input_prompt_scores = scores.new_zeros(
+                (scores.shape[0], encoder_hidden_states.shape[1])
+            )
+            score_prefixes.append(input_prompt_scores)
+
         if target_scores is not None:
-            scores = torch.cat([target_scores, scores], dim=1)
-        
+            score_prefixes.append(target_scores)
+
+        if score_prefixes:
+            scores = torch.cat(score_prefixes + [scores], dim=1)
         # append for additional states
         prd_ids = scores.new_zeros((scores.shape[0], 1))
         scores = torch.cat([scores, prd_ids], 1)

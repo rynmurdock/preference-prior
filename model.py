@@ -54,7 +54,7 @@ def get_loss(model, input, target, image_encoder, text_encoder, scores, target_s
             truncation=True,
             max_length=model.prior_pipe.tokenizer.model_max_length,
             return_tensors="pt").to(input.device)
-        target_prompt_embeds = text_encoder(**target_prompt_tokens).text_embeds
+        input_prompt_embeds = text_encoder(**target_prompt_tokens).text_embeds.unsqueeze(1)
 
         assert len(input.shape) == 3 # [batch, sequence, inner]
 
@@ -73,6 +73,7 @@ def get_loss(model, input, target, image_encoder, text_encoder, scores, target_s
     with torch.autocast(device_type='cuda', enabled=True, dtype=config.dtype):
         output = model(latent, input, 
                        scores=scores, 
+                       encoder_hidden_states=input_prompt_embeds,
                        target_scores=target_scores,
                        timesteps=ts if config.do_diffusion else None,
                        ).predicted_image_embedding
@@ -118,7 +119,8 @@ class Zoo(torch.nn.Module):
         latent = latent.to('cuda')
         input = input.to('cuda')
         pred = self.prior(latent, input, 
-                          scores=kwargs['scores'], 
+                          scores=kwargs['scores'],
+                          encoder_hidden_states=kwargs['encoder_hidden_states'],
                           target_scores=kwargs.get('target_scores'),
                           timesteps=kwargs.get('timesteps'),
                           )
