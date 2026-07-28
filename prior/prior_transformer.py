@@ -334,6 +334,18 @@ class PriorTransformer(ModelMixin, ConfigMixin):
 
         self.set_default_attn_processor()
 
+        ### History text projections
+        self.history_text_proj = nn.Sequential(
+            nn.LayerNorm(embedding_dim),
+            nn.Linear(embedding_dim, embedding_dim)
+        )
+        self.history_gate = nn.Sequential(
+            nn.LayerNorm(2 * embedding_dim),
+            nn.Linear(2 * embedding_dim, 1)
+        )
+        # init at zero so fused embedding initially equals image emb
+        nn.init.zeros_(self.history_text_proj[-1].weight)
+        nn.init.zeros_(self.history_text_proj[-1].bias)
     @property
     # Copied from diffusers.models.unet_2d_condition.UNet2DConditionModel.attn_processors
     def attn_processors(self) -> Dict[str, AttentionProcessor]:
@@ -411,6 +423,7 @@ class PriorTransformer(ModelMixin, ConfigMixin):
         return_dict: bool = True,
         scores=None,
         target_scores=None,
+        history_text_embeds=None,
     ):
         """
         The [`PriorTransformer`] forward method.
@@ -457,6 +470,13 @@ class PriorTransformer(ModelMixin, ConfigMixin):
         if self.embedding_proj_norm is not None:
             proj_embedding = self.embedding_proj_norm(proj_embedding)
 
+        if history_text_embeds is not None:
+            assert history_text_embeds.shape == proj_embedding.shape
+            delta_text = self.history_text_proj(history_text_embeds)
+            gate = torch.sigmoid(
+                self.history_gate(torch.cat([proj_embedding, history_text_embeds], dim=-1))
+            )
+            proj_embedding = proj_embedding + gate * delta_text
         proj_embeddings = self.embedding_proj(proj_embedding)
         if self.encoder_hidden_states_proj is not None and encoder_hidden_states is not None:
             encoder_hidden_states = self.encoder_hidden_states_proj(encoder_hidden_states)

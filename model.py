@@ -39,13 +39,13 @@ def get_loss(model, input, target, image_encoder, text_encoder, scores, target_s
         sample_prompt_embeds = text_encoder(**sample_prompt_tokens).text_embeds.view(input.shape[0], input.shape[1], -1)
 
         assert input.shape == sample_prompt_embeds.shape
-        input = input + sample_prompt_embeds
         # rng drop out embeddings
         drop_mask = torch.rand((input.shape[0], input.shape[1])) < .3
 
         # TODO we ought to attention mask & pad to largest
         input[drop_mask] = 0
         scores[drop_mask] = 0
+        sample_prompt_embeds[drop_mask] = 0
 
         target = image_encoder(target)['image_embeds']
         target_prompt_tokens = model.prior_pipe.tokenizer(
@@ -55,7 +55,7 @@ def get_loss(model, input, target, image_encoder, text_encoder, scores, target_s
             max_length=model.prior_pipe.tokenizer.model_max_length,
             return_tensors="pt").to(input.device)
         input_prompt_embeds = text_encoder(**target_prompt_tokens).text_embeds.unsqueeze(1)
-
+        
         assert len(input.shape) == 3 # [batch, sequence, inner]
 
 
@@ -72,6 +72,7 @@ def get_loss(model, input, target, image_encoder, text_encoder, scores, target_s
     
     with torch.autocast(device_type='cuda', enabled=True, dtype=config.dtype):
         output = model(latent, input, 
+                       history_text_embeds=sample_prompt_embeds,
                        scores=scores, 
                        encoder_hidden_states=input_prompt_embeds,
                        target_scores=target_scores,
@@ -119,6 +120,7 @@ class Zoo(torch.nn.Module):
         latent = latent.to('cuda')
         input = input.to('cuda')
         pred = self.prior(latent, input, 
+                          history_text_embeds=kwargs['history_text_embeds'],
                           scores=kwargs['scores'],
                           encoder_hidden_states=kwargs['encoder_hidden_states'],
                           target_scores=kwargs.get('target_scores'),
@@ -175,7 +177,7 @@ class Zoo(torch.nn.Module):
 def get_model_and_tokenizer(path,  device, dtype, compile=None):
     if path:
         prior = PriorTransformer.from_pretrained(path, subfolder='prior' if 'kandinsky-community' in path else None,
-                                                 do_diffusion=config.do_diffusion)
+                                                 do_diffusion=config.do_diffusion, low_cpu_mem_usage=False)
     else:
         prior = PriorTransformer(do_diffusion=config.do_diffusion)
     prior = prior.to(device)
