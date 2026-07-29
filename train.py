@@ -91,7 +91,10 @@ def main():
                                                 scores=batch["sample_scores"], 
                                                 target_scores=batch["target_scores"],
                                                 sample_prompts=batch["sample_prompts"],
-                                                input_prompts=batch["input_prompts"]
+                                                input_prompts=batch["input_prompts"],
+                                                user_age_binned_ids=batch["user_age_binned_ids"],
+                                                user_gender_ids=batch["user_gender_ids"],
+                                                user_nationality_ids=batch["user_nationality_ids"]
                                                 )
             if total_inds % config.freq == 0:
                 mse_loss, cosine_loss = loss_logging_dict.get('mse_loss'), loss_logging_dict.get('cosine_loss')

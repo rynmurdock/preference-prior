@@ -76,6 +76,34 @@ def dynamic_preprocess(image, min_num=1, max_num=8, image_size=448, use_thumbnai
         processed_images.append(thumbnail_img)
     return processed_images
 
+UNKNOWN = "<unknown>"
+
+def normalize_category(value):
+      if value is None:
+          return UNKNOWN
+
+      value = str(value).strip().casefold()
+      return value if value else UNKNOWN
+
+def build_demographic_vocab(json_data):
+      def values_for(field):
+          return {
+              normalize_category(record["user_demographics"].get(field))
+              for record in json_data
+          }
+
+      def make_vocab(values):
+          values.discard(UNKNOWN)
+          return {
+              UNKNOWN: 0,
+              **{value: index + 1 for index, value in enumerate(sorted(values))},
+          }
+
+      return {
+          "age_binned": make_vocab(values_for("age_binned")),
+          "gender": make_vocab(values_for("gender")),
+          "nationality": make_vocab(values_for("nationality")),
+      }
 
 def load_image(image_file, pil_image=None, input_size=224,):
     if not pil_image:
@@ -99,9 +127,18 @@ def my_collate(batch):
         sample_prompts = [s['sample_prompts'] for s in batch]
         input_prompts = [s['input_prompt'] for s in batch]
 
-        user_ages = torch.tensor([s['user_age'] for s in batch], dtype=torch.float32)
-        user_genders = [s['user_gender'] for s in batch]
-        user_nationalities = [s['user_nationality'] for s in batch]
+        user_age_binned_ids = torch.tensor(
+            [sample["user_age_binned_id"] for sample in batch],
+            dtype=torch.long,
+        )
+        user_gender_ids = torch.tensor(
+            [sample["user_gender_id"] for sample in batch],
+            dtype=torch.long,
+        )
+        user_nationality_ids = torch.tensor(
+            [sample["user_nationality_id"] for sample in batch],
+            dtype=torch.long,
+        )
 
     except Exception as e:
       logging.warning('my_collate issue ', e)
@@ -113,17 +150,23 @@ def my_collate(batch):
       "target_scores": target_scores,
       "sample_prompts": sample_prompts,
       "input_prompts": input_prompts,
-      "user_ages": user_ages,
-      "user_genders": user_genders,
-      "user_nationalities": user_nationalities,
+      "user_age_binned_ids": user_age_binned_ids,
+      "user_gender_ids": user_gender_ids,
+      "user_nationality_ids": user_nationality_ids,
   }
 
 def process_json_to_dicts(json_data):
     pids_to_each_path_and_score = {}
     for s in json_data:
         # interaction information
-        inter_info = [(s['image_path'], int(s['original_score']), s['image_metadata']['prompt'], s['user_demographics']['age'], 
-                        s['user_demographics']['gender'], s['user_demographics']['nationality'])]
+        inter_info = [(s['image_path'], 
+                       int(s['original_score']), 
+                       s['image_metadata']['prompt'], 
+                       s['user_demographics']['age'],
+                       s['user_demographics']['age_binned'], 
+                        s['user_demographics']['gender'], 
+                        s['user_demographics']['nationality'])
+                        ]
         # if we don't already have the participant's list of (image, score)s,
         #   let's add it
         if not pids_to_each_path_and_score.get(s['participant_id'], False):
@@ -134,13 +177,19 @@ def process_json_to_dicts(json_data):
     return [v for v in pids_to_each_path_and_score.values()]
 
 class ImageFolderSample(torch.utils.data.Dataset):
-    def __init__(self, data_path, k, image_processor,):
+    def __init__(self, data_path, k, image_processor, demographic_vocab=None):
         super().__init__()
         self.k = k
         self.image_processor = image_processor
 
         with open(data_path) as jsfile:
             self.json_data = json.load(jsfile)
+        self.demographic_vocab = (
+            demographic_vocab
+            if demographic_vocab is not None
+            else build_demographic_vocab(self.json_data)
+        )
+
         self.samples = process_json_to_dicts(self.json_data)
         self.data_path = os.path.dirname(data_path)
 
@@ -187,8 +236,22 @@ class ImageFolderSample(torch.utils.data.Dataset):
             
             # Demographics
             user_age = user_history[pid_target][3]
-            user_gender = user_history[pid_target][4]
-            user_nationality = user_history[pid_target][5]
+            user_age_binned = user_history[pid_target][4]
+            user_gender = user_history[pid_target][5]
+            user_nationality = user_history[pid_target][6]
+
+            user_age_id = self.demographic_vocab["age_binned"].get(
+                normalize_category(user_age_binned),
+                0,
+            )
+            user_gender_id = self.demographic_vocab["gender"].get(
+                normalize_category(user_gender),
+                0,
+            )
+            user_nationality_id = self.demographic_vocab["nationality"].get(
+                normalize_category(user_nationality),
+                0,
+            )
 
             input_paths = [user_history[i][0] for i in pid_cond_subset]
             input_scores = [int(user_history[i][1]) for i in pid_cond_subset]
@@ -205,9 +268,9 @@ class ImageFolderSample(torch.utils.data.Dataset):
                 'target_scores': [target_score],
                 'sample_prompts': sample_prompts,
                 'input_prompt': input_prompt,
-                'user_age': user_age,
-                'user_gender': user_gender,
-                'user_nationality': user_nationality
+                'user_age_binned_id': user_age_id,
+                'user_gender_id': user_gender_id,
+                'user_nationality_id': user_nationality_id
             }
         except Exception as e:
             logging.warning(f'getitem error: {e}')
@@ -219,8 +282,8 @@ class ImageFolderSample(torch.utils.data.Dataset):
 
 # https://data.mendeley.com/datasets/fs4k2zc5j5/3
 # Gomez, J. C., Ibarra-Manzano, M. A., & Almanza-Ojeda, D. L. (2017). User Identification in Pinterest Through the Refinement of Cascade Fusion of Text and Images. Research in Computing Science, 144, 41-52.
-def get_dataset(data_path, image_processor, k):
-    return ImageFolderSample(data_path, k, image_processor,)
+def get_dataset(data_path, image_processor, k, demographic_vocab=None):
+    return ImageFolderSample(data_path, k, image_processor, demographic_vocab)
 
 
 def is_dir_empty(path):
@@ -242,7 +305,10 @@ def get_dataloader(data_path, val_data_path,
     remove_empty_dirs(data_path)
     
     train_data = get_dataset(data_path, image_processor=image_processor, k=k)
-    val_data = get_dataset(val_data_path, image_processor=image_processor, k=k)
+    val_data = get_dataset(val_data_path, 
+                           image_processor=image_processor, 
+                           k=k,
+                           demographic_vocab=train_data.demographic_vocab)
 
     # with pamela data, we have separate train/val sets
     # # subset specific "classes" (subfolders that contain groups of preferred images)

@@ -424,6 +424,9 @@ class PriorTransformer(ModelMixin, ConfigMixin):
         scores=None,
         target_scores=None,
         history_text_embeds=None,
+        user_age_binned_ids=None,
+        user_gender_ids=None,
+        user_nationality_ids=None,
     ):
         """
         The [`PriorTransformer`] forward method.

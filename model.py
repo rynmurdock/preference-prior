@@ -6,7 +6,20 @@ from config import config
 from prior.pipeline_kandinsky_prior import KandinskyPriorPipeline
 from prior.prior_transformer import PriorTransformer
 
-def get_loss(model, input, target, image_encoder, text_encoder, scores, target_scores, sample_prompts, input_prompts, **kwargs):
+def get_loss(model, 
+             input, 
+             target, 
+             image_encoder, 
+             text_encoder, 
+             scores, 
+             target_scores, 
+             sample_prompts, 
+             input_prompts, 
+             user_age_binned_ids,
+             user_gender_ids,
+             user_nationality_ids,
+             **kwargs):
+    
     with torch.no_grad():
         assert len(input.shape) == 5 # [batch, s, c, w, h]
         cuts = config.number_k_clip_embed
@@ -77,6 +90,9 @@ def get_loss(model, input, target, image_encoder, text_encoder, scores, target_s
                        encoder_hidden_states=input_prompt_embeds,
                        target_scores=target_scores,
                        timesteps=ts if config.do_diffusion else None,
+                       user_age_binned_ids=user_age_binned_ids,
+                       user_gender_ids=user_gender_ids,
+                       user_nationality_ids=user_nationality_ids,
                        ).predicted_image_embedding
 
     output = output.to(torch.float32)
@@ -125,6 +141,9 @@ class Zoo(torch.nn.Module):
                           encoder_hidden_states=kwargs['encoder_hidden_states'],
                           target_scores=kwargs.get('target_scores'),
                           timesteps=kwargs.get('timesteps'),
+                          user_age_binned_ids=kwargs.get('user_age_binned_ids'),
+                          user_gender_ids=kwargs.get('user_gender_ids'),
+                          user_nationality_ids=kwargs.get('user_nationality_ids'),
                           )
         return pred
     
@@ -169,7 +188,10 @@ class Zoo(torch.nn.Module):
                 scores=batch["sample_scores"], 
                 target_scores=batch["target_scores"],
                 sample_prompts=batch["sample_prompts"],
-                input_prompts=batch["input_prompts"]
+                input_prompts=batch["input_prompts"],
+                user_age_binned_ids=batch["user_age_binned_ids"],
+                user_gender_ids=batch["user_gender_ids"],
+                user_nationality_ids=batch["user_nationality_ids"],
                     )
             losses.append(loss.item())
         return sum(losses) / len(losses)
