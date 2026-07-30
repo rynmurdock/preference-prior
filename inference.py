@@ -3,10 +3,13 @@ from PIL import Image
 
 from config import config
 from model import get_model_and_tokenizer
+from data import get_demographic_vocab
 
-model, model.prior_pipe.image_encoder = get_model_and_tokenizer(config.model_path, 
-                                                                'cuda', torch.bfloat16,
-                                                                compile=False,)
+demographic_vocab = get_demographic_vocab(config.data_path)
+model, _, _ = get_model_and_tokenizer(
+    config.model_path, 'cuda', torch.bfloat16,
+    demographic_vocab=demographic_vocab, compile=False,
+)
 # full half precision
 model = model.to(torch.bfloat16)
 
