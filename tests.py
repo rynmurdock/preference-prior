@@ -1,7 +1,7 @@
 import torch
 
 from config import config
-from data import get_dataloader, get_dataset
+from data import get_dataloader, get_dataset, get_demographic_vocab
 from model import get_loss, get_model_and_tokenizer
 
 
@@ -11,11 +11,12 @@ def seed_everything(seed):
         torch.cuda.manual_seed_all(seed)
 
 
-def get_one_batch(model):
+def get_one_batch(model, demographic_vocab):
     dataset = get_dataset(
         config.data_path,
         image_processor=model.prior_pipe.image_processor,
         k=config.k,
+        demographic_vocab=demographic_vocab,
     )
     raw_sample = dataset[0]
 
@@ -26,6 +27,7 @@ def get_one_batch(model):
         num_workers=0,
         image_processor=model.prior_pipe.image_processor,
         k=config.k,
+        demographic_vocab=demographic_vocab,
     )
     batch = next(iter(dataloader))
     if batch is None:
@@ -41,9 +43,9 @@ def check_batch(batch):
         "target_scores",
         "sample_prompts",
         "input_prompts",
-        "user_ages",
-        "user_genders",
-        "user_nationalities",
+        "user_age_binned_ids",
+        "user_gender_ids",
+        "user_nationality_ids",
     }
     assert set(batch) == expected_keys, sorted(batch)
 
@@ -55,6 +57,9 @@ def check_batch(batch):
     assert all(len(group) == k for group in batch["sample_prompts"])
     assert len(batch["input_prompts"]) == batch_size
 
+    for key in ("user_age_binned_ids", "user_gender_ids", "user_nationality_ids"):
+        assert batch[key].shape == (batch_size,)
+        assert batch[key].dtype == torch.long
     print("Batch checks passed:")
     print(f"  sample_pixels: {batch['sample_pixels'].shape}")
     print(f"  sample_scores: {batch['sample_scores'].shape}")
@@ -135,6 +140,9 @@ def loss_for_prompts(
         target_scores=batch["target_scores"].clone(),
         sample_prompts=sample_prompts,
         input_prompts=input_prompts,
+        user_age_binned_ids=batch["user_age_binned_ids"],
+        user_gender_ids=batch["user_gender_ids"],
+        user_nationality_ids=batch["user_nationality_ids"],
     )
     return loss.detach(), logs
 
@@ -153,6 +161,9 @@ def check_historical_text_gradients(model, image_encoder, text_encoder, batch):
         target_scores=batch["target_scores"].clone(),
         sample_prompts=batch["sample_prompts"],
         input_prompts=list(batch["input_prompts"]),
+        user_age_binned_ids=batch["user_age_binned_ids"],
+        user_gender_ids=batch["user_gender_ids"],
+        user_nationality_ids=batch["user_nationality_ids"],
     )
     loss.backward()
 
@@ -170,6 +181,40 @@ def check_historical_text_gradients(model, image_encoder, text_encoder, batch):
     print(f"  projection gradient norm: {gradient.norm().item():.6e}")
     print("  PASS: zero-initialized history_text_proj is connected to the loss.")
 
+
+def check_demographic_gradients(model, image_encoder, text_encoder, batch):
+    # The final projection starts at zero, so verify trainability via gradients.
+    model.zero_grad(set_to_none=True)
+    seed_everything(1234)
+    loss, logs = get_loss(
+        model=model,
+        input=batch["sample_pixels"].to(config.device),
+        target=batch["target_pixels"].to(config.device),
+        image_encoder=image_encoder,
+        text_encoder=text_encoder,
+        scores=batch["sample_scores"].clone(),
+        target_scores=batch["target_scores"].clone(),
+        sample_prompts=batch["sample_prompts"],
+        input_prompts=list(batch["input_prompts"]),
+        user_age_binned_ids=batch["user_age_binned_ids"],
+        user_gender_ids=batch["user_gender_ids"],
+        user_nationality_ids=batch["user_nationality_ids"],
+    )
+    loss.backward()
+
+    prior = getattr(model.prior, "_orig_mod", model.prior)
+    projection = prior.demographic_encoder.proj[-1]
+    gradient = projection.weight.grad
+    if gradient is None or not torch.count_nonzero(gradient):
+        raise AssertionError(
+            "Demographic projection received no gradient. Check demographic token "
+            "insertion and its RoPE score prefix."
+        )
+
+    print("Demographic conditioning gradient check:")
+    print(f"  loss: {loss.item():.6f} {logs}")
+    print(f"  projection gradient norm: {gradient.norm().item():.6e}")
+    print("  PASS: zero-initialized demographic projection is connected to the loss.")
 
 def check_input_prompt_conditioning(model, image_encoder, text_encoder, batch):
     real_loss, real_logs = loss_for_prompts(
@@ -205,18 +250,21 @@ def check_input_prompt_conditioning(model, image_encoder, text_encoder, batch):
 
 def main():
     seed_everything(config.seed)
+    demographic_vocab = get_demographic_vocab(config.data_path)
     model, image_encoder, text_encoder = get_model_and_tokenizer(
         config.model_path,
         config.device,
         config.dtype,
+        demographic_vocab=demographic_vocab,
     )
     model.eval()
 
-    raw_sample, batch = get_one_batch(model)
+    raw_sample, batch = get_one_batch(model, demographic_vocab)
     check_batch(batch)
     print(f"Raw sample fields: {sorted(raw_sample)}")
     check_prompt_encoding(model, text_encoder, batch)
     check_historical_text_gradients(model, image_encoder, text_encoder, batch)
+    check_demographic_gradients(model, image_encoder, text_encoder, batch)
     check_input_prompt_conditioning(model, image_encoder, text_encoder, batch)
 
 
