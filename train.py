@@ -20,7 +20,7 @@ import matplotlib
 matplotlib.use('Agg')
 import matplotlib.pyplot as plt
 
-from data import get_dataloader
+from data import get_dataloader, get_demographic_vocab
 from model import get_model_and_tokenizer, get_optimizer_and_lr_sched, get_loss
 from config import config
 from utils import log_cuda_mem
@@ -31,12 +31,22 @@ def main():
     np.random.seed(config.seed)
     torch.manual_seed(config.seed)
 
-    model, vision_tokenizer, text_tokenizer = get_model_and_tokenizer(config.model_path, config.device, config.dtype)
+    demographic_vocab = get_demographic_vocab(config.data_path)
+    model, vision_tokenizer, text_tokenizer = get_model_and_tokenizer(config.model_path, 
+                                                                      config.device, 
+                                                                      config.dtype,
+                                                                      demographic_vocab=demographic_vocab)
     optimizer, lr_sched = get_optimizer_and_lr_sched(list(model.prior.parameters()), 
                                                      config.lr)
-    dataloader, val_dataloader = get_dataloader(config.data_path, config.val_data_path,
-                                                 config.batch_size, config.num_workers, 
-                                model.prior_pipe.image_processor, k=config.k)
+    dataloader, val_dataloader = get_dataloader(
+        config.data_path, 
+        config.val_data_path,
+        config.batch_size, 
+        config.num_workers, 
+        model.prior_pipe.image_processor, 
+        k=config.k,
+        demographic_vocab=demographic_vocab
+                                )
     
     train_losses = []
     inner_train_losses = []

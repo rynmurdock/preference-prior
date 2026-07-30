@@ -82,6 +82,10 @@ def get_loss(model,
             target_scores[drop_mask] = 0
             latent = model.prior_pipe.scheduler.add_noise(target, 
                                                           noise=latent, timesteps=ts)
+
+    user_age_binned_ids = user_age_binned_ids.to(input.device)
+    user_gender_ids = user_gender_ids.to(input.device)
+    user_nationality_ids = user_nationality_ids.to(input.device)
     
     with torch.autocast(device_type='cuda', enabled=True, dtype=config.dtype):
         output = model(latent, input, 
@@ -196,12 +200,22 @@ class Zoo(torch.nn.Module):
             losses.append(loss.item())
         return sum(losses) / len(losses)
     
-def get_model_and_tokenizer(path,  device, dtype, compile=None):
+def get_model_and_tokenizer(path,  device, dtype, demographic_vocab=None, compile=None):
+    demographic_config = {
+        "num_age_binned_categories": len(demographic_vocab["age_binned"]),
+        "num_gender_categories": len(demographic_vocab["gender"]),
+        "num_nationality_categories": len(demographic_vocab["nationality"])
+    }
     if path:
         prior = PriorTransformer.from_pretrained(path, subfolder='prior' if 'kandinsky-community' in path else None,
-                                                 do_diffusion=config.do_diffusion, low_cpu_mem_usage=False)
+                                                 do_diffusion=config.do_diffusion, 
+                                                 low_cpu_mem_usage=False,
+                                                 **demographic_config
+                                                 )
+        if path == "kandinsky-community/kandinsky-2-2-prior":
+            prior.demographic_encoder.reset_parameters()
     else:
-        prior = PriorTransformer(do_diffusion=config.do_diffusion)
+        prior = PriorTransformer(do_diffusion=config.do_diffusion, **demographic_config)
     prior = prior.to(device)
 
     if compile is not None:

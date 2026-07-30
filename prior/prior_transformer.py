@@ -180,6 +180,48 @@ class FluxPosEmbed(nn.Module):
         
         return fin_freqs_cos, fin_freqs_sin
 
+class DemographicEncoder(nn.Module):
+      def __init__(
+          self,
+          num_age_binned_categories,
+          num_gender_categories,
+          num_nationality_categories,
+          feature_dim,
+          inner_dim,
+      ):
+          super().__init__()
+          self.age_embedding = nn.Embedding(num_age_binned_categories, feature_dim)
+          self.gender_embedding = nn.Embedding(num_gender_categories, feature_dim)
+          self.nationality_embedding = nn.Embedding(
+              num_nationality_categories,
+              feature_dim,
+          )
+          self.proj = nn.Sequential(
+              nn.LayerNorm(3 * feature_dim),
+              nn.Linear(3 * feature_dim, inner_dim),
+          )
+
+          self.reset_parameters()
+
+      def reset_parameters(self):
+          self.age_embedding.reset_parameters()
+          self.gender_embedding.reset_parameters()
+          self.nationality_embedding.reset_parameters()
+          self.proj[0].reset_parameters()
+          nn.init.normal_(self.proj[-1].weight, mean=0.0, std=1e-3)
+          nn.init.zeros_(self.proj[-1].bias)
+
+      def forward(self, age_binned_ids, gender_ids, nationality_ids):
+          features = torch.cat(
+              [
+                  self.age_embedding(age_binned_ids),
+                  self.gender_embedding(gender_ids),
+                  self.nationality_embedding(nationality_ids),
+              ],
+              dim=-1,
+          )
+          return self.proj(features).unsqueeze(1)
+
 @dataclass
 class PriorTransformerOutput(BaseOutput):
     """
@@ -249,6 +291,9 @@ class PriorTransformer(ModelMixin, ConfigMixin):
         embedding_proj_dim: Optional[int] = None,
         clip_embed_dim: Optional[int] = None,
         do_diffusion: bool = False,
+        num_age_binned_categories:  int = 1,
+        num_gender_categories: int = 1,
+        num_nationality_categories: int = 1,
     ):
         super().__init__()
         self.num_attention_heads = num_attention_heads
@@ -346,6 +391,15 @@ class PriorTransformer(ModelMixin, ConfigMixin):
         # init at zero so fused embedding initially equals image emb
         nn.init.zeros_(self.history_text_proj[-1].weight)
         nn.init.zeros_(self.history_text_proj[-1].bias)
+
+        ### Demography
+        self.demographic_encoder = DemographicEncoder(
+            num_age_binned_categories,
+            num_gender_categories,
+            num_nationality_categories,
+            feature_dim=128,
+            inner_dim=inner_dim,
+        )
     @property
     # Copied from diffusers.models.unet_2d_condition.UNet2DConditionModel.attn_processors
     def attn_processors(self) -> Dict[str, AttentionProcessor]:
@@ -491,12 +545,28 @@ class PriorTransformer(ModelMixin, ConfigMixin):
         # TODO this really also ought to derive from config's `k`
         positional_embeddings = self.positional_embedding.to(hidden_states.dtype)
 
+        ### Demographics
+        demographic_token = None
+        if user_age_binned_ids is not None:
+            assert user_gender_ids is not None
+            assert user_nationality_ids is not None
+
+            demographic_token = self.demographic_encoder(
+                user_age_binned_ids,
+                user_gender_ids,
+                user_nationality_ids
+            )   
+
         additional_embeds = []
         additional_embeddings_len = 0
 
         if encoder_hidden_states is not None:
             additional_embeds.append(encoder_hidden_states)
             additional_embeddings_len += encoder_hidden_states.shape[1]
+
+        if demographic_token is not None:
+            additional_embeds.append(demographic_token)
+            additional_embeddings_len += demographic_token.shape[1]
 
         if len(proj_embeddings.shape) == 2:
             proj_embeddings = proj_embeddings[:, None, :]
@@ -515,6 +585,7 @@ class PriorTransformer(ModelMixin, ConfigMixin):
             proj_embeddings,
             # time_embeddings[:, None, :],
         ]
+
 
         if self.prd_embedding is not None:
             prd_embedding = self.prd_embedding.to(hidden_states.dtype).expand(batch_size, -1, -1)
@@ -549,11 +620,17 @@ class PriorTransformer(ModelMixin, ConfigMixin):
             )
             score_prefixes.append(input_prompt_scores)
 
+        if demographic_token is not None:
+            demographic_scores = scores.new_zeros((scores.shape[0], 1))
+            score_prefixes.append(demographic_scores)
+
         if target_scores is not None:
             score_prefixes.append(target_scores)
 
         if score_prefixes:
             scores = torch.cat(score_prefixes + [scores], dim=1)
+        
+        
         # append for additional states
         prd_ids = scores.new_zeros((scores.shape[0], 1))
         scores = torch.cat([scores, prd_ids], 1)

@@ -105,6 +105,10 @@ def build_demographic_vocab(json_data):
           "nationality": make_vocab(values_for("nationality")),
       }
 
+def get_demographic_vocab(data_path):
+      with open(data_path) as f:
+          return build_demographic_vocab(json.load(f))
+
 def load_image(image_file, pil_image=None, input_size=224,):
     if not pil_image:
         pil_image = Image.open(image_file)
@@ -298,13 +302,14 @@ def remove_empty_dirs(path_to_folders):
             os.rmdir(f)
 
 def get_dataloader(data_path, val_data_path, 
-                   batch_size, num_workers, image_processor, k):
+                   batch_size, num_workers, image_processor, k, demographic_vocab=None):
     val_batch_size = batch_size
-
+    if demographic_vocab is None:
+        raise ValueError("Provide demographic vocabulary")
     # we can die if we don't clean empty folders.
     remove_empty_dirs(data_path)
     
-    train_data = get_dataset(data_path, image_processor=image_processor, k=k)
+    train_data = get_dataset(data_path, image_processor=image_processor, k=k, demographic_vocab=demographic_vocab)
     val_data = get_dataset(val_data_path, 
                            image_processor=image_processor, 
                            k=k,
