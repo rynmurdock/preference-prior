@@ -86,7 +86,7 @@ def sample_embs(prompt_embeds, scores):
                                     ).to_tuple()
     return image_embeds
 
-def get_user_emb(embs, ys, greedyish=True):
+def get_user_emb(embs, ys, greedyish=False):
     '''
     Take in previous embeddings and scores, and return a new sampled embedding.
     
