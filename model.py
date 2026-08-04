@@ -52,7 +52,7 @@ def get_loss(model,
         sample_prompt_embeds = text_encoder(**sample_prompt_tokens).text_embeds.view(input.shape[0], input.shape[1], -1)
 
         assert input.shape == sample_prompt_embeds.shape
-        # rng drop out embeddings
+        # rng drop out embeddings in sequence (so we can have <k embeddings at inference)
         drop_mask = torch.rand((input.shape[0], input.shape[1])) < .3
 
         # TODO we ought to attention mask & pad to largest
@@ -75,11 +75,16 @@ def get_loss(model,
         latent = torch.randn(input.shape[0], input.shape[-1], device=input.device)
         if config.do_diffusion:
             ts = torch.randint(0, 1000, (latent.shape[0],)).to(input.device)
-            # drop scores at some probability
-            drop_mask = torch.rand(latent.shape[0]) < .2
+
+            # drop for cfg at some probability
+            score_drop_mask = torch.rand(latent.shape[0]) < .2
+            text_drop_mask = torch.rand(latent.shape[0]) < .2
+
+            sample_prompt_embeds[text_drop_mask] = 0
+            input_prompt_embeds[text_drop_mask] = 0
             
-            scores[drop_mask] = 0
-            target_scores[drop_mask] = 0
+            scores[score_drop_mask] = 0
+            target_scores[score_drop_mask] = 0
             latent = model.prior_pipe.scheduler.add_noise(target, 
                                                           noise=latent, timesteps=ts)
 

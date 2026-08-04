@@ -7,14 +7,12 @@ python -m train
 ###########################################
 
 
-import os
 import sys
 import torch
 torch.set_float32_matmul_precision('high')
 import logging
 import numpy as np
 from tqdm import tqdm
-from PIL import Image
 
 import matplotlib
 matplotlib.use('Agg')
@@ -23,7 +21,6 @@ import matplotlib.pyplot as plt
 from data import get_dataloader, get_demographic_vocab
 from model import get_model_and_tokenizer, get_optimizer_and_lr_sched, get_loss
 from config import config
-from utils import log_cuda_mem
 
 logging.basicConfig(level=logging.INFO)
 
